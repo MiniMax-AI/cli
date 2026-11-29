@@ -51,7 +51,8 @@ export interface VideoDownloadRequest {
 
 export class VideoSDK extends Client {
   async generate(request: VideoAsyncGenerateRequest & { async: true }): Promise<{taskId: string}>;
-  async generate(request: VideoAsyncGenerateRequest): Promise<VideoTaskResponse | VideoV2Task>;
+  async generate(request: VideoAsyncGenerateRequest & { async?: false }): Promise<VideoTaskResponse | VideoV2Task>;
+  async generate(request: VideoAsyncGenerateRequest): Promise<VideoTaskResponse | VideoV2Task | {taskId: string}>;
   async generate(request: VideoAsyncGenerateRequest): Promise<VideoTaskResponse | VideoV2Task | {taskId: string}> {
     const body = this.validateParams(request);
     const usesV2 = isVideoV2Request(body);

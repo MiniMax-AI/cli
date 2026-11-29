@@ -10,7 +10,7 @@ describe('MiniMaxSDK.video', () => {
     server?.close();
   });
 
-  it('should generate video async successfully', async () => {
+  it('returns a task ID when a boolean option requests async generation', async () => {
     server = createMockServer({
       routes: {
         '/v1/video_generation': () => jsonResponse({
@@ -25,12 +25,15 @@ describe('MiniMaxSDK.video', () => {
       baseUrl: server.url,
     });
 
-    const result = await sdk.video.generate({
+    const generate = (async: boolean) => sdk.video.generate({
       prompt: 'A cat walking',
-      async: true,
+      async,
     });
 
-    expect(result.taskId).toBe('vid-123');
+    const result = await generate(true);
+    if (!('taskId' in result)) throw new Error('Expected a submission result');
+    const taskId: string = result.taskId;
+    expect(taskId).toBe('vid-123');
   });
 
   it('keeps the legacy V1 request payload unchanged', async () => {
