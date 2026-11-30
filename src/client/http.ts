@@ -119,7 +119,7 @@ export async function request(config: Config, opts: RequestOpts): Promise<Respon
 
     if (config.verbose) {
       process.stderr.write(`> ${opts.method ?? 'GET'} ${opts.url}\n`);
-      process.stderr.write(`> Auth: ${credential.token.slice(0, 8)}...\n`);
+      process.stderr.write(`> Auth: ${credential.method}\n`);
     }
 
     const model =
