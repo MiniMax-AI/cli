@@ -1,5 +1,7 @@
 import { describe, it, expect, afterEach } from 'bun:test';
 import { createMockServer, jsonResponse, sseResponse, type MockServer } from '../helpers/mock-server';
+import { withStubbedFetch } from '../helpers/fetch-stub';
+import { ExitCode } from '../../src/errors/codes';
 import { MiniMaxSDK } from '../../src/sdk';
 import { TextSDK } from '../../src/sdk/text';
 
@@ -92,7 +94,24 @@ describe('MiniMaxSDK.text', () => {
 describe('TextSDK.validateParams', () => {
   const sdk = new TextSDK({ apiKey: 'sk-test', region: 'global' });
 
-  it('throws when messages array is empty', async () => {
-    await expect(sdk.chat({ messages: [] })).rejects.toThrow('At least one message is required');
-  });
+  for (const stream of [false, true]) {
+    const mode = stream ? 'streaming' : 'non-streaming';
+    const cases = [
+      { name: 'omitted', params: { stream } },
+      { name: 'empty', params: { stream, messages: [] } },
+    ];
+
+    for (const { name, params } of cases) {
+      it(`rejects ${name} messages before sending a ${mode} request`, async () => {
+        await withStubbedFetch(() => jsonResponse({}), async (sent) => {
+          await expect(sdk.chat(params)).rejects.toMatchObject({
+            name: 'SDKError',
+            message: 'At least one message is required.',
+            exitCode: ExitCode.USAGE,
+          });
+          expect(sent.url).toBe('');
+        });
+      });
+    }
+  }
 });
