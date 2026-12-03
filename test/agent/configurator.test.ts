@@ -163,6 +163,7 @@ describe('agent configurator', () => {
           label: 'MiniMax-M3.1-Flash',
           description: '1M supported',
         },
+        { model: 'MiniMax-M4[1m]', label: 'MiniMax-M4', description: '1M supported' },
         { model: 'MiniMax-M3[1m]', label: 'MiniMax-M3', description: '1M supported · 1M compact' },
       ],
       replaceBuiltInOptions: false,
@@ -182,7 +183,7 @@ describe('agent configurator', () => {
       readFileSync(join(home, '.codex', 'mmx-model-catalog.json'), 'utf8'),
     );
     expect(codexCatalog._managed_by).toBe('mmx agent setup');
-    expect(codexCatalog.models).toHaveLength(2);
+    expect(codexCatalog.models).toHaveLength(3);
     expect(codexCatalog.models[0]).toMatchObject({
       slug: 'MiniMax-M3.1-Flash',
       description: 'MiniMax M3.1 Flash',
@@ -212,9 +213,16 @@ describe('agent configurator', () => {
       input_modalities: ['text', 'image'],
     });
     expect(codexCatalog.models[1]).toMatchObject({
-      slug: 'MiniMax-M3',
+      slug: 'MiniMax-M4',
       description: 'MiniMax',
       priority: 1,
+      default_reasoning_level: 'max',
+      context_window: 1_000_000,
+    });
+    expect(codexCatalog.models[2]).toMatchObject({
+      slug: 'MiniMax-M3',
+      description: 'MiniMax',
+      priority: 2,
       base_instructions: 'You are Codex, a coding agent based on MiniMax-M3. '
         + "You and the user share the same workspace and collaborate to achieve the user's goals.",
       shell_type: 'shell_command',
@@ -228,8 +236,8 @@ describe('agent configurator', () => {
         { effort: 'high', description: 'Deep' },
       ],
     });
-    expect(codexCatalog.models).toHaveLength(2);
-    expect(codexCatalog.models[1].apply_patch_tool_type).toBe('freeform');
+    expect(codexCatalog.models).toHaveLength(3);
+    expect(codexCatalog.models[2].apply_patch_tool_type).toBe('freeform');
 
     const m31Home = join(tmpdir(), `mmx-agent-config-m31-${process.pid}-${Date.now()}`);
     mkdirSync(join(m31Home, '.codex'), { recursive: true });
@@ -275,8 +283,11 @@ describe('agent configurator', () => {
     for (const effort of ['low', 'medium', 'high', 'xhigh', 'max']) {
       expect(m31OpenCode.variants[effort].reasoningEffort).toBe(effort);
     }
+    expect(openCode.provider.minimax.models['MiniMax-M4'].variants)
+      .toEqual({ ...m31OpenCode.variants, default: { reasoningEffort: 'max' } });
+    expect(openCode.provider.minimax.models['MiniMax-M4'].limit).toEqual({ context: 1_000_000, output: 131072 });
     expect(Object.keys(openCode.provider.minimax.models).sort())
-      .toEqual(['MiniMax-M3', 'MiniMax-M3.1-Flash', 'keep-model']);
+      .toEqual(['MiniMax-M3', 'MiniMax-M3.1-Flash', 'MiniMax-M4', 'keep-model']);
 
     const hermes = parseYaml(readFileSync(join(home, '.hermes', 'config.yaml'), 'utf8'));
     expect(hermes.model.provider).toBe('minimax-cn');
@@ -286,6 +297,7 @@ describe('agent configurator', () => {
     expect(Object.keys(hermes.model_overrides['minimax-cn']))
       .toEqual([
         'MiniMax-M3.1-Flash',
+        'MiniMax-M4',
         'MiniMax-M3',
       ]);
     expect(hermes.model_overrides['minimax-cn']['MiniMax-M3'].context_window)
@@ -323,8 +335,13 @@ describe('agent configurator', () => {
         'keep-model',
         'MiniMax-M3',
         'MiniMax-M3.1-Flash',
+        'MiniMax-M4',
       ]);
     expect(piSettings).toMatchObject({ defaultProvider: 'minimax-cn', defaultModel: 'MiniMax-M3' });
+    const m4Home = join(tmpdir(), `mmx-agent-config-m4-pi-${process.pid}-${Date.now()}`);
+    applyAgentConfigurations(prepareAgentConfigurations(setupOptions(['pi'], { homeDir: m4Home, model: 'MiniMax-M4' })));
+    expect(JSON.parse(readFileSync(join(m4Home, '.pi', 'agent', 'settings.json'), 'utf8')).defaultThinkingLevel).toBe('max');
+    rmSync(m4Home, { recursive: true, force: true });
 
     for (const file of result) {
       expect(statSync(file.path).mode & 0o777).toBe(0o600);
@@ -512,6 +529,7 @@ describe('agent configurator', () => {
     expect(configured.providers.minimax.models.map((model: { id: string }) => model.id))
       .toEqual([
         'MiniMax-M3.1-Flash',
+        'MiniMax-M4',
         'MiniMax-M3',
       ]);
     expect(configured.providers.minimax.models[0]).toMatchObject({

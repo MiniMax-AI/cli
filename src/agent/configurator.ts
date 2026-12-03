@@ -48,7 +48,7 @@ function minimaxModel(modelId: MiniMaxModelId) {
 }
 
 function claudeModelId(modelId: MiniMaxModelId): string {
-  return modelId === 'MiniMax-M3.1-Flash' || modelId === 'MiniMax-M3'
+  return modelId === 'MiniMax-M4' || modelId === 'MiniMax-M3.1-Flash' || modelId === 'MiniMax-M3'
     ? `${modelId}[1m]`
     : modelId;
 }
@@ -781,7 +781,7 @@ function prepareOpenCode(options: AgentSetupOptions, path: string): PreparedAgen
         `OpenCode model definition for ${model.id} modalities must be an object.`,
       );
     }
-    if (model.id === 'MiniMax-M3.1-Flash') {
+    if (model.id !== 'MiniMax-M3') {
       const variants = (configuredModel as Record<string, unknown> | undefined)?.variants;
       if (variants !== undefined) {
         assertObject(variants, `OpenCode model definition for ${model.id} variants must be an object.`);
@@ -818,17 +818,19 @@ function prepareOpenCode(options: AgentSetupOptions, path: string): PreparedAgen
       },
     ];
   });
-  const m31Path = ['provider', 'minimax', 'models', 'MiniMax-M3.1-Flash'];
-  const m31Updates = [
-    { path: [...m31Path, 'interleaved'], value: { field: 'reasoning_content' } },
-    { path: [...m31Path, 'variants', 'none', 'disabled'], value: true },
-    { path: [...m31Path, 'variants', 'thinking', 'disabled'], value: true },
-    { path: [...m31Path, 'variants', 'default', 'reasoningEffort'], value: 'max' },
-    ...(['low', 'medium', 'high', 'xhigh', 'max'] as const).map(effort => ({
-      path: [...m31Path, 'variants', effort, 'reasoningEffort'],
-      value: effort,
-    })),
-  ];
+  const alwaysThinkingUpdates = (['MiniMax-M4', 'MiniMax-M3.1-Flash'] as const).flatMap((id) => {
+    const modelPath = ['provider', 'minimax', 'models', id];
+    return [
+      { path: [...modelPath, 'interleaved'], value: { field: 'reasoning_content' } },
+      { path: [...modelPath, 'variants', 'none', 'disabled'], value: true },
+      { path: [...modelPath, 'variants', 'thinking', 'disabled'], value: true },
+      { path: [...modelPath, 'variants', 'default', 'reasoningEffort'], value: 'max' },
+      ...(['low', 'medium', 'high', 'xhigh', 'max'] as const).map(effort => ({
+        path: [...modelPath, 'variants', effort, 'reasoningEffort'],
+        value: effort,
+      })),
+    ];
+  });
   return [{
     agent: 'opencode',
     path,
@@ -840,7 +842,7 @@ function prepareOpenCode(options: AgentSetupOptions, path: string): PreparedAgen
       { path: ['provider', 'minimax', 'options', 'apiKey'], value: options.apiKey },
       { path: ['provider', 'minimax', 'options', 'setCacheKey'], value: undefined },
       ...modelUpdates,
-      ...m31Updates,
+      ...alwaysThinkingUpdates,
       { path: ['model'], value: `minimax/${options.model}` },
     ]),
   }];
@@ -982,6 +984,9 @@ function preparePi(options: AgentSetupOptions, paths: string[]): PreparedAgentFi
       after: updateJsonc(settings.before, 'Pi settings.json', [
         { path: ['defaultProvider'], value: providerId },
         { path: ['defaultModel'], value: options.model },
+        ...(options.model === 'MiniMax-M4'
+          ? [{ path: ['defaultThinkingLevel'], value: 'max' }]
+          : []),
       ]),
     },
   ];
@@ -1028,7 +1033,7 @@ function prepareOhMyPi(options: AgentSetupOptions, paths: string[]): PreparedAge
           input: [...model.input],
           contextWindow: model.contextWindow,
           maxTokens: model.maxTokens,
-          ...(model.id === 'MiniMax-M3.1-Flash' ? {
+          ...(model.id !== 'MiniMax-M3' ? {
             thinking: {
               mode: 'anthropic-adaptive',
               efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
@@ -1048,7 +1053,7 @@ function prepareOhMyPi(options: AgentSetupOptions, paths: string[]): PreparedAge
       }
     } else {
       if (root.modelRoles !== undefined) assertObject(root.modelRoles, `${label} modelRoles must be an object.`);
-      const effort = options.model === 'MiniMax-M3.1-Flash' ? ':max' : '';
+      const effort = options.model !== 'MiniMax-M3' ? ':max' : '';
       document.setIn(['modelRoles', 'default'], `${providerId}/${options.model}${effort}`);
     }
     return { agent: 'oh-my-pi', path, ...existing, after: document.toString() };
@@ -1087,7 +1092,7 @@ function prepareZed(options: AgentSetupOptions, path: string): PreparedAgentFile
   }
 
   // Thinking is always on for MiniMax models; Zed treats "none" as thinking disabled.
-  const effortFor = (modelId: MiniMaxModelId) => modelId === 'MiniMax-M3.1-Flash' ? 'max' : 'high';
+  const effortFor = (modelId: MiniMaxModelId) => modelId !== 'MiniMax-M3' ? 'max' : 'high';
   const prefix = ['language_models', 'openai_compatible', 'minimax'];
   const definitions = MINIMAX_MODELS.map(model => ({
     name: model.id,
