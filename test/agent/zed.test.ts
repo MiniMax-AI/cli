@@ -45,7 +45,7 @@ describe('Zed configuration', () => {
       expect(JSON.stringify(settings)).not.toContain(options.apiKey);
       const models = provider.available_models;
       expect(models.map((model: { name: string }) => model.name))
-        .toEqual(['keep-model', 'MiniMax-M3', 'MiniMax-M3.1-Flash']);
+        .toEqual(['keep-model', 'MiniMax-M3', 'MiniMax-M3.1-Flash', 'MiniMax-M4']);
       expect(models[2]).toMatchObject({
         max_tokens: 524288, max_output_tokens: 128000, reasoning_effort: 'max',
         capabilities: { tools: true, images: true, interleaved_reasoning: true, chat_completions: true },
@@ -68,7 +68,7 @@ describe('Zed configuration', () => {
     expect(file?.path).toBe(join(xdg, 'zed', 'settings.json'));
     const settings = parse(file!.after);
     expect(settings.agent.default_model).toMatchObject({ model: 'MiniMax-M3', effort: 'high' });
-    expect(settings.language_models.openai_compatible.minimax.available_models).toHaveLength(2);
+    expect(settings.language_models.openai_compatible.minimax.available_models).toHaveLength(3);
   });
 
   it('uses the 1M Flash window when selected', () => {

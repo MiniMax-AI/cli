@@ -32,6 +32,22 @@ export const MINIMAX_MODELS = [
     },
   },
   {
+    id: 'MiniMax-M4',
+    contextWindow: 1_000_000,
+    maxTokens: 131072,
+    input: ['text', 'image'],
+    codex: {
+      defaultReasoningLevel: 'max',
+      supportedReasoningLevels: [
+        { effort: 'low', description: 'Low' },
+        { effort: 'medium', description: 'Medium' },
+        { effort: 'high', description: 'High' },
+        { effort: 'xhigh', description: 'Extra high' },
+        { effort: 'max', description: 'Maximum' },
+      ],
+    },
+  },
+  {
     id: 'MiniMax-M3',
     contextWindow: 1_000_000,
     maxTokens: 128000,
