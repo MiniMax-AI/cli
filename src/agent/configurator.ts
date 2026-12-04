@@ -22,7 +22,7 @@ import {
   type ParseError,
 } from 'jsonc-parser/lib/esm/main.js';
 import { parse as parseToml } from 'smol-toml';
-import { parseDocument } from 'yaml';
+import { isMap, isSeq, parseDocument, type Document } from 'yaml';
 
 import { CLIError } from '../errors/base';
 import { ExitCode } from '../errors/codes';
@@ -156,6 +156,8 @@ function configPathsForAgent(
     }
     case 'oh-my-pi':
       return ohMyPiConfigPaths(home, env);
+    case 'deepseek-harness':
+      return [...dshProfilePaths(options), join(dshHome(options), '.credentials.yaml')];
     case 'zed': {
       // Mirrors Zed's paths::config_dir().
       if (process.platform === 'win32') {
@@ -1137,6 +1139,187 @@ function prepareZed(options: AgentSetupOptions, path: string): PreparedAgentFile
   return [{ agent: 'zed', path, ...prepared, after: updateJsonc(prepared.before, label, updates) }];
 }
 
+const DSH_PROFILE_PATCH_TEMPLATE = `# Your patch layer for this dsh profile, applied after every bundle layer:
+# a top-level YAML array of loader patch entries (id-targeted config
+# overrides, disables, and insert lists; \`!!js\` expressions allowed).
+[]
+`;
+const DSH_ALWAYS_PROFILES = ['web', 'desktop'];
+const DSH_OPTIONAL_PROFILES = ['headless', 'acp'];
+const DSH_REASONING_EFFORTS = {
+  low: 'low',
+  medium: 'medium',
+  high: 'high',
+  xhigh: 'xhigh',
+  max: 'max',
+};
+
+function dshHome(options: AgentSetupOptions): string {
+  const home = options.homeDir ?? homedir();
+  const env = options.env ?? process.env;
+  return pathFromOverride(env.DSH_HOME, join(home, '.dsh'), home);
+}
+
+function dshProfilePaths(options: AgentSetupOptions): string[] {
+  const root = join(dshHome(options), 'profiles');
+  const paths: string[] = [];
+  const seen = new Set<string>();
+  for (const name of [...DSH_ALWAYS_PROFILES, ...DSH_OPTIONAL_PROFILES]) {
+    const path = join(root, name, 'cordis.patch.yml');
+    if (DSH_OPTIONAL_PROFILES.includes(name) && !existsSync(path)) continue;
+    const target = writeTarget(path);
+    if (seen.has(target)) continue;
+    seen.add(target);
+    paths.push(path);
+  }
+  return paths;
+}
+
+function parseDshDocument(before: string | null, label: string, empty: string): Document {
+  const document = parseDocument(before ?? empty);
+  if (document.errors.length > 0) {
+    throw new CLIError(
+      `${label} is not valid YAML: ${document.errors[0]?.message ?? 'parse error'}`,
+      ExitCode.GENERAL,
+      INVALID_CONFIG_HINT,
+    );
+  }
+  return document;
+}
+
+function dshPatchIndexes(document: Document, id: string): number[] {
+  if (!isSeq(document.contents)) return [];
+  const found: number[] = [];
+  document.contents.items.forEach((item, index) => {
+    if (isMap(item) && item.get('id') === id) found.push(index);
+  });
+  return found;
+}
+
+function ensureDshPatchEntry(document: Document, id: string, label: string): number {
+  if (document.contents === null) {
+    document.contents = document.createNode([]);
+  }
+  if (!isSeq(document.contents)) {
+    throw new CLIError(`${label} must be a YAML sequence.`, ExitCode.GENERAL, INVALID_CONFIG_HINT);
+  }
+  if (document.contents.items.length === 0) document.contents.flow = false;
+  const found = dshPatchIndexes(document, id);
+  if (found.length > 1) {
+    throw new CLIError(`${label} has duplicate ${id} overrides.`, ExitCode.GENERAL, INVALID_CONFIG_HINT);
+  }
+  if (found.length === 1) return found[0]!;
+  document.add(document.createNode({ id, config: {} }));
+  return document.contents.items.length - 1;
+}
+
+function dshModels() {
+  return ['MiniMax-M4', 'MiniMax-M3.1-Flash'].map(id => ({
+    id,
+    name: id,
+    contextWindow: 1_000_000,
+    maxTokens: 131072,
+    input: ['text', 'image'],
+    reasoningEfforts: { ...DSH_REASONING_EFFORTS },
+  }));
+}
+
+function upsertDshModels(document: Document, path: Array<string | number>, models: ReturnType<typeof dshModels>, label: string): void {
+  const existing = document.getIn(path);
+  if (existing === undefined) {
+    document.setIn(path, document.createNode(models));
+    return;
+  }
+  if (!isSeq(existing)) {
+    throw new CLIError(`${label} models must be an array.`, ExitCode.GENERAL, INVALID_CONFIG_HINT);
+  }
+  for (const model of models) {
+    const index = existing.items.findIndex(item => isMap(item) && item.get('id') === model.id);
+    if (index < 0) {
+      existing.add(document.createNode(model));
+      continue;
+    }
+    for (const [key, value] of Object.entries(model)) {
+      document.setIn([...path, index, key], document.createNode(value));
+    }
+  }
+}
+
+function updateDshPatch(before: string | null, options: AgentSetupOptions, path: string): string {
+  const label = 'DeepSeek Harness cordis.patch.yml';
+  const document = parseDshDocument(before, label, DSH_PROFILE_PATCH_TEMPLATE);
+  const providerId = options.region === 'cn' ? 'minimax-cn' : 'minimax';
+  const apiKeyEnv = options.region === 'cn' ? 'MINIMAX_CN_API_KEY' : 'MINIMAX_API_KEY';
+  const index = ensureDshPatchEntry(document, 'llm-pi-ai', label);
+  const providers = document.getIn([index, 'config', 'providers']);
+  if (providers !== undefined && !isMap(providers)) {
+    throw new CLIError(`${label} providers must be a mapping.`, ExitCode.GENERAL, INVALID_CONFIG_HINT);
+  }
+  const providerPath = [index, 'config', 'providers', providerId];
+  const provider = document.getIn(providerPath);
+  if (provider !== undefined && !isMap(provider)) {
+    throw new CLIError(`${label} providers.${providerId} must be a mapping.`, ExitCode.GENERAL, INVALID_CONFIG_HINT);
+  }
+  document.setIn([...providerPath, 'displayName'], options.region === 'cn' ? 'MiniMax' : 'MiniMax en');
+  document.setIn([...providerPath, 'apiKeyEnv'], apiKeyEnv);
+  document.setIn([...providerPath, 'api'], 'openai-completions');
+  document.setIn([...providerPath, 'baseURL'], endpointsForRegion(options.region).openai);
+  upsertDshModels(document, [...providerPath, 'models'], dshModels(), label);
+
+  const defaultIndex = ensureDshPatchEntry(document, 'agent-default-model', label);
+  document.setIn([defaultIndex, 'config', 'provider'], providerId);
+  document.setIn([defaultIndex, 'config', 'model'], options.model);
+
+  if (basename(dirname(path)) === 'headless'
+    && dshPatchIndexes(document, 'credentials').length === 0) {
+    document.add(document.createNode({ id: 'credentials', disabled: false }));
+  }
+  return document.toString();
+}
+
+function updateDshCredentials(before: string | null, options: AgentSetupOptions): string {
+  const label = 'DeepSeek Harness .credentials.yaml';
+  const document = parseDshDocument(before, label, 'version: 1\nrefs: {}\n');
+  if (document.contents === null) {
+    document.contents = document.createNode({ version: 1, refs: {} });
+  }
+  if (!isMap(document.contents) || document.get('version') !== 1) {
+    throw new CLIError(
+      `${label} is not a version 1 credential document.`,
+      ExitCode.GENERAL,
+      INVALID_CONFIG_HINT,
+    );
+  }
+  const refs = document.get('refs');
+  if (refs !== undefined && refs !== null && !isMap(refs)) {
+    throw new CLIError(`${label} refs must be a mapping.`, ExitCode.GENERAL, INVALID_CONFIG_HINT);
+  }
+  const apiKeyEnv = options.region === 'cn' ? 'MINIMAX_CN_API_KEY' : 'MINIMAX_API_KEY';
+  document.setIn(['refs', apiKeyEnv], options.apiKey);
+  return document.toString();
+}
+
+function prepareDeepseekHarness(options: AgentSetupOptions): PreparedAgentFile[] {
+  const prepared: PreparedAgentFile[] = dshProfilePaths(options).map((path) => {
+    const existing = readPrepared(path);
+    return {
+      agent: 'deepseek-harness',
+      path,
+      ...existing,
+      after: updateDshPatch(existing.before, options, path),
+    };
+  });
+  const credentialsPath = join(dshHome(options), '.credentials.yaml');
+  const credentials = readPrepared(credentialsPath);
+  prepared.push({
+    agent: 'deepseek-harness',
+    path: credentialsPath,
+    ...credentials,
+    after: updateDshCredentials(credentials.before, options),
+  });
+  return prepared;
+}
+
 export function prepareAgentConfigurations(options: AgentSetupOptions): PreparedAgentFile[] {
   const prepared: PreparedAgentFile[] = [];
   for (const agent of options.agents) {
@@ -1165,6 +1348,9 @@ export function prepareAgentConfigurations(options: AgentSetupOptions): Prepared
         break;
       case 'zed':
         prepared.push(...prepareZed(options, paths[0]!));
+        break;
+      case 'deepseek-harness':
+        prepared.push(...prepareDeepseekHarness(options));
         break;
     }
   }

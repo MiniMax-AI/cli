@@ -10,6 +10,7 @@ export const AGENT_IDS = [
   'pi',
   'oh-my-pi',
   'zed',
+  'deepseek-harness',
 ] as const;
 
 export type AgentId = typeof AGENT_IDS[number];
