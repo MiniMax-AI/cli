@@ -1,4 +1,8 @@
 import { describe, it, expect, afterEach, spyOn } from 'bun:test';
+import { mkdtempSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import { saveCredentials } from '../../src/auth/credentials';
 import { request, requestJson } from '../../src/client/http';
 import { CLI_VERSION } from '../../src/version';
 import { createMockServer, jsonResponse, type MockServer } from '../helpers/mock-server';
@@ -46,6 +50,81 @@ describe('HTTP client', () => {
 
     expect(result.result).toBe('ok');
     expect(userAgent ?? '').toBe(`mmx-cli/${CLI_VERSION}`);
+  });
+
+  it.each(['bearer', 'x-api-key'] as const)('logs only the auth method for %s requests', async authStyle => {
+    let authenticated = false;
+    server = createMockServer({
+      routes: {
+        '/v1/test': (req) => {
+          authenticated = authStyle === 'bearer'
+            ? req.headers.get('authorization') === `Bearer ${config.apiKey}`
+            : req.headers.get('x-api-key') === config.apiKey;
+          return jsonResponse({ result: 'ok' });
+        },
+      },
+    });
+
+    const config = { ...makeConfig(server.url), verbose: true, quiet: true };
+    const stderr = spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      await requestJson(config, { url: `${server.url}/v1/test`, authStyle });
+      const authMessages = stderr.mock.calls.filter(([message]) => String(message).startsWith('> Auth:'));
+
+      expect(authMessages.length).toBe(1);
+      expect(authMessages[0]?.[0] === '> Auth: api-key\n').toBe(true);
+      expect(authenticated).toBe(true);
+    } finally {
+      stderr.mockRestore();
+    }
+  });
+
+  it('logs only the auth method when using cached OAuth credentials', async () => {
+    const accessToken = 'test-access-token';
+    let authenticated = false;
+    server = createMockServer({
+      routes: {
+        '/v1/test': (req) => {
+          authenticated = req.headers.get('authorization') === `Bearer ${accessToken}`;
+          return jsonResponse({ result: 'ok' });
+        },
+      },
+    });
+
+    const config = { ...makeConfig(server.url), apiKey: undefined, verbose: true, quiet: true };
+    const url = `${server.url}/v1/test`;
+    const configDir = mkdtempSync(join(tmpdir(), 'mmx-http-oauth-'));
+    const originalConfigDir = process.env.MMX_CONFIG_DIR;
+    const localFetch = globalThis.fetch;
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((
+      (input: string | URL | Request, init?: RequestInit) => {
+        if (input !== url) throw new Error('Expected only the mock HTTP request');
+        return localFetch(input, init);
+      }
+    ) as typeof fetch);
+    const stderr = spyOn(process.stderr, 'write').mockImplementation(() => true);
+    process.env.MMX_CONFIG_DIR = configDir;
+
+    try {
+      await saveCredentials({
+        access_token: accessToken,
+        refresh_token: 'test-refresh-token',
+        expires_at: new Date(Date.now() + 3600000).toISOString(),
+        token_type: 'Bearer',
+      });
+      await requestJson(config, { url });
+      const authMessages = stderr.mock.calls.filter(([message]) => String(message).startsWith('> Auth:'));
+
+      expect(authMessages.length).toBe(1);
+      expect(authMessages[0]?.[0] === '> Auth: oauth\n').toBe(true);
+      expect(authenticated).toBe(true);
+    } finally {
+      stderr.mockRestore();
+      fetchSpy.mockRestore();
+      if (originalConfigDir !== undefined) process.env.MMX_CONFIG_DIR = originalConfigDir;
+      else delete process.env.MMX_CONFIG_DIR;
+      rmSync(configDir, { recursive: true, force: true });
+    }
   });
 
   it('makes POST request with body', async () => {
