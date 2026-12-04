@@ -48,7 +48,7 @@ export class TextSDK extends Client {
   }
 
   private validateParams(params: Partial<ChatRequest>): ChatRequest {
-    if (params.messages?.length === 0) {
+    if (!params.messages?.length) {
       throw new SDKError(
         'At least one message is required.',
         ExitCode.USAGE,
