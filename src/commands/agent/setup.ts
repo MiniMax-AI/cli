@@ -56,6 +56,8 @@ const AGENT_ALIASES: Record<string, AgentId> = {
   'oh-my-pi': 'oh-my-pi',
   omp: 'oh-my-pi',
   zed: 'zed',
+  'deepseek-harness': 'deepseek-harness',
+  dsh: 'deepseek-harness',
 };
 
 const AGENT_LABELS: Record<AgentId, string> = {
@@ -67,6 +69,7 @@ const AGENT_LABELS: Record<AgentId, string> = {
   pi: 'Pi',
   'oh-my-pi': 'Oh my Pi (omp)',
   zed: 'Zed',
+  'deepseek-harness': 'DeepSeek Harness',
 };
 // Zed keeps provider keys in the OS keychain or the MINIMAX_API_KEY environment variable.
 const ZED_API_KEY_HINT = 'Zed: paste your MiniMax API key in Agent Panel > Settings > minimax, '
@@ -482,7 +485,7 @@ export default defineCommand({
   options: [
     {
       flag: '--agent <name>',
-      description: 'Agent: claude-code, codex, grok/grok-build, opencode, hermes, pi, oh-my-pi/omp, zed (repeatable)',
+      description: 'Agent: claude-code, codex, grok/grok-build, opencode, hermes, pi, oh-my-pi/omp, zed, deepseek-harness/dsh (repeatable)',
       type: 'array',
     },
     {

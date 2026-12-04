@@ -12,6 +12,7 @@ const AGENT_EXECUTABLES: Record<AgentId, readonly string[]> = {
   pi: ['pi'],
   'oh-my-pi': ['omp'],
   zed: ['zed', 'zeditor'],
+  'deepseek-harness': ['dsh'],
 };
 
 const AGENT_RUNTIME_MARKERS: Partial<Record<AgentId, readonly [string, string]>> = {

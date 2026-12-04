@@ -5,7 +5,7 @@ import { ExitCode } from '../errors/codes';
 import type { AgentId } from './types';
 
 type NpmAgentId = Extract<AgentId, 'codex' | 'opencode' | 'pi'>;
-type ScriptAgentId = Exclude<AgentId, NpmAgentId | 'zed'>;
+type ScriptAgentId = Exclude<AgentId, NpmAgentId | 'zed' | 'deepseek-harness'>;
 
 const NPM_PACKAGES: Record<NpmAgentId, string> = {
   codex: '@openai/codex',
@@ -127,6 +127,7 @@ export function getAgentInstallIssue(
     ?? ((executable: string) => defaultCommandExists(executable, platform));
 
   if (agent === 'zed') return 'Install Zed from https://zed.dev/download.';
+  if (agent === 'deepseek-harness') return 'Install DeepSeek Harness with npm install -g @deepseek-ai/dsh.';
   if (!SUPPORTED_PLATFORMS.has(platform)) {
     return `Automated installation is not supported on ${platform}.`;
   }
@@ -228,6 +229,9 @@ export function getAgentInstallCommand(
   if (agent === 'zed') {
     throw new CLIError('Install Zed from https://zed.dev/download.', ExitCode.USAGE);
   }
+  if (agent === 'deepseek-harness') {
+    throw new CLIError('Install DeepSeek Harness with npm install -g @deepseek-ai/dsh.', ExitCode.USAGE);
+  }
 
   const args = [
     'install',
@@ -300,6 +304,9 @@ export function getAgentVerificationCommand(
 
   if (agent === 'zed') {
     return { executable: 'zed', args: ['--version'], display: 'zed --version' };
+  }
+  if (agent === 'deepseek-harness') {
+    return { executable: 'dsh', args: ['--version'], display: 'dsh --version' };
   }
   const display = `${AGENT_EXECUTABLES[agent]} --version`;
   if (platform === 'win32') {
