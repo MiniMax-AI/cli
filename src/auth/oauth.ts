@@ -1,3 +1,4 @@
+import { execFile } from 'child_process';
 import type { OAuthCredentials, Region } from '../config/schema';
 import { OAUTH_HOSTS } from '../config/schema';
 import { CLIError } from '../errors/base';
@@ -122,13 +123,16 @@ function sleep(ms: number): Promise<void> {
  * Using execFile/spawn (not exec) avoids shell-injection via crafted URLs (#79).
  */
 function openBrowser(url: string): void {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { execFile, spawn } = require('child_process') as typeof import('child_process');
+  // The callback is required: without it an ENOENT (xdg-open or open not
+  // installed, common on headless Linux) is emitted as an unhandled 'error'
+  // event on the child process and crashes the CLI mid-login. The URL is
+  // already printed to stderr, so a failed launch is safe to ignore.
+  const ignore = (): void => {};
   if (process.platform === 'darwin') {
-    execFile('open', [url]);
+    execFile('open', [url], ignore);
   } else if (process.platform === 'win32') {
-    spawn('cmd.exe', ['/c', 'start', '', url], { shell: false, detached: true });
+    execFile('cmd.exe', ['/c', 'start', '', url], ignore);
   } else {
-    execFile('xdg-open', [url]);
+    execFile('xdg-open', [url], ignore);
   }
 }
