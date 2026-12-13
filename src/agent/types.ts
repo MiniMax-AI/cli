@@ -15,6 +15,14 @@ export const AGENT_IDS = [
 
 export type AgentId = typeof AGENT_IDS[number];
 
+const ALWAYS_THINKING_LEVELS = [
+  { effort: 'low', description: 'Low' },
+  { effort: 'medium', description: 'Medium' },
+  { effort: 'high', description: 'High' },
+  { effort: 'xhigh', description: 'Extra high' },
+  { effort: 'max', description: 'Maximum' },
+] as const;
+
 export const MINIMAX_MODELS = [
   {
     id: DEFAULT_TEXT_MODEL,
@@ -23,13 +31,7 @@ export const MINIMAX_MODELS = [
     input: ['text', 'image'],
     codex: {
       defaultReasoningLevel: 'max',
-      supportedReasoningLevels: [
-        { effort: 'low', description: 'Low' },
-        { effort: 'medium', description: 'Medium' },
-        { effort: 'high', description: 'High' },
-        { effort: 'xhigh', description: 'Extra high' },
-        { effort: 'max', description: 'Maximum' },
-      ],
+      supportedReasoningLevels: ALWAYS_THINKING_LEVELS,
     },
   },
   {
@@ -39,13 +41,7 @@ export const MINIMAX_MODELS = [
     input: ['text', 'image'],
     codex: {
       defaultReasoningLevel: 'max',
-      supportedReasoningLevels: [
-        { effort: 'low', description: 'Low' },
-        { effort: 'medium', description: 'Medium' },
-        { effort: 'high', description: 'High' },
-        { effort: 'xhigh', description: 'Extra high' },
-        { effort: 'max', description: 'Maximum' },
-      ],
+      supportedReasoningLevels: ALWAYS_THINKING_LEVELS,
     },
   },
   {
@@ -61,10 +57,34 @@ export const MINIMAX_MODELS = [
       ],
     },
   },
+  {
+    id: 'DeepSeek-Flash',
+    contextWindow: 1_000_000,
+    maxTokens: 393216,
+    input: ['text', 'image'],
+    codex: {
+      defaultReasoningLevel: 'max',
+      supportedReasoningLevels: [
+        { effort: 'none', description: 'Think-Off' },
+        ...ALWAYS_THINKING_LEVELS,
+      ],
+    },
+  },
 ] as const;
 
 export const DEFAULT_MINIMAX_MODEL = MINIMAX_MODELS[0].id;
 export type MiniMaxModelId = typeof MINIMAX_MODELS[number]['id'];
+
+/** Token Plan keys (sk-cp-...) can use DeepSeek-Flash; pay-as-you-go cannot. */
+export function isTokenPlanApiKey(apiKey: string): boolean {
+  return apiKey.startsWith('sk-cp-');
+}
+
+/** Models written into agent catalogs for this key. */
+export function modelsForApiKey(apiKey: string) {
+  if (isTokenPlanApiKey(apiKey)) return MINIMAX_MODELS;
+  return MINIMAX_MODELS.filter(model => model.id !== 'DeepSeek-Flash');
+}
 
 export interface AgentSetupOptions {
   agents: AgentId[];
