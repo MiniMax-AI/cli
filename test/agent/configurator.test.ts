@@ -839,4 +839,37 @@ describe('agent configurator', () => {
     expect(readFileSync(join(first, 'config.toml'), 'utf8')).toBe(source);
     expect(readFileSync(join(second, 'config.toml'), 'utf8')).toBe(source);
   });
+
+  it('writes DeepSeek-Flash for Token Plan keys and keeps paygo catalogs unchanged', () => {
+    applyAgentConfigurations(prepareAgentConfigurations(setupOptions(['claude-code', 'codex', 'opencode'], {
+      apiKey: 'sk-cp-test-only',
+      model: 'MiniMax-M4',
+    })));
+    const claude = JSON.parse(readFileSync(join(home, '.claude', 'settings.json'), 'utf8'));
+    expect(claude.env.ANTHROPIC_MODEL).toBe('MiniMax-M4[1m]');
+    expect(claude.env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe('DeepSeek-Flash');
+    expect(claude.modelPicker.options.map((item: { label: string }) => item.label))
+      .toContain('DeepSeek-Flash');
+    const catalog = JSON.parse(readFileSync(join(home, '.codex', 'mmx-model-catalog.json'), 'utf8'));
+    expect(catalog.models.map((model: { slug: string }) => model.slug))
+      .toEqual(['MiniMax-M3.1-Flash', 'MiniMax-M4', 'MiniMax-M3', 'DeepSeek-Flash']);
+    const openCode = JSON.parse(readFileSync(join(home, '.config', 'opencode', 'opencode.json'), 'utf8')
+      .replace(/^\s*\/\/.*$/gm, ''));
+    expect(openCode.provider.minimax.models['DeepSeek-Flash'].limit)
+      .toEqual({ context: 1_000_000, output: 393216 });
+    expect(openCode.provider.minimax.models['DeepSeek-Flash'].variants).toBeUndefined();
+
+    applyAgentConfigurations(prepareAgentConfigurations(setupOptions(['claude-code', 'codex'], {
+      apiKey: 'sk-api-test-only',
+      model: 'MiniMax-M4',
+    })));
+    const paygoClaude = JSON.parse(readFileSync(join(home, '.claude', 'settings.json'), 'utf8'));
+    expect(paygoClaude.env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe('MiniMax-M4[1m]');
+    expect(paygoClaude.modelPicker.options.map((item: { label: string }) => item.label))
+      .not.toContain('DeepSeek-Flash');
+    const paygoCatalog = JSON.parse(readFileSync(join(home, '.codex', 'mmx-model-catalog.json'), 'utf8'));
+    expect(paygoCatalog.models.map((model: { slug: string }) => model.slug))
+      .toEqual(['MiniMax-M3.1-Flash', 'MiniMax-M4', 'MiniMax-M3']);
+  });
+
 });

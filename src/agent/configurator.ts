@@ -28,6 +28,8 @@ import { CLIError } from '../errors/base';
 import { ExitCode } from '../errors/codes';
 import {
   MINIMAX_MODELS,
+  isTokenPlanApiKey,
+  modelsForApiKey,
   type AgentId,
   type AgentSetupOptions,
   type AppliedAgentFile,
@@ -45,6 +47,14 @@ function minimaxModel(modelId: MiniMaxModelId) {
   const model = MINIMAX_MODELS.find(candidate => candidate.id === modelId);
   if (!model) throw new CLIError(`Unsupported MiniMax model: ${modelId}`, ExitCode.USAGE);
   return model;
+}
+
+function catalogModels(options: AgentSetupOptions) {
+  return modelsForApiKey(options.apiKey);
+}
+
+function claudeHaikuModel(options: AgentSetupOptions, selectedClaudeId: string): string {
+  return isTokenPlanApiKey(options.apiKey) ? 'DeepSeek-Flash' : selectedClaudeId;
 }
 
 function claudeModelId(modelId: MiniMaxModelId): string {
@@ -402,6 +412,7 @@ function updateHermesYaml(
   provider: 'minimax' | 'minimax-cn',
   model: MiniMaxModelId,
   baseUrl: string,
+  apiKey: string,
 ): string {
   const document = parseDocument(before ?? '{}\n');
   if (document.errors.length > 0) {
@@ -455,7 +466,7 @@ function updateHermesYaml(
     );
   }
   const modelMap = providerOverrides as Record<string, unknown> | undefined;
-  for (const candidate of MINIMAX_MODELS) {
+  for (const candidate of modelsForApiKey(apiKey)) {
     if (modelMap?.[candidate.id] !== undefined) {
       assertObject(
         modelMap[candidate.id],
@@ -541,7 +552,8 @@ function prepareClaude(options: AgentSetupOptions, path: string): PreparedAgentF
   }
   const endpoints = endpointsForRegion(options.region);
   const model = claudeModelId(options.model);
-  const pickerOptions = MINIMAX_MODELS.map(candidate => ({
+  const models = catalogModels(options);
+  const pickerOptions = models.map(candidate => ({
     model: claudeModelId(candidate.id),
     label: candidate.id,
     description: candidate.id === options.model
@@ -549,10 +561,14 @@ function prepareClaude(options: AgentSetupOptions, path: string): PreparedAgentF
         && (options.m31ContextWindow ?? 524288) !== 1_000_000 ? '512K' : '1M'} compact`
       : '1M supported',
   }));
-  const managedPickerModels = new Set(MINIMAX_MODELS.flatMap(candidate => [
-    candidate.id,
-    claudeModelId(candidate.id),
-  ]));
+  const managedPickerModels = new Set([
+    ...models.flatMap(candidate => [
+      candidate.id,
+      claudeModelId(candidate.id),
+    ]),
+    // Drop a prior Token Plan DeepSeek-Flash row when rewriting for paygo.
+    'DeepSeek-Flash',
+  ]);
   const pickerUpdates: Array<{ path: Array<string | number>; value: unknown }> = [];
   if (existingPickerOptions === undefined) {
     pickerUpdates.push({ path: ['modelPicker', 'options'], value: pickerOptions });
@@ -583,7 +599,7 @@ function prepareClaude(options: AgentSetupOptions, path: string): PreparedAgentF
     ANTHROPIC_MODEL: model,
     ANTHROPIC_DEFAULT_SONNET_MODEL: model,
     ANTHROPIC_DEFAULT_OPUS_MODEL: model,
-    ANTHROPIC_DEFAULT_HAIKU_MODEL: model,
+    ANTHROPIC_DEFAULT_HAIKU_MODEL: claudeHaikuModel(options, model),
   };
   return [{
     agent: 'claude-code',
@@ -603,7 +619,7 @@ function prepareClaude(options: AgentSetupOptions, path: string): PreparedAgentF
 function codexModelCatalog(options: AgentSetupOptions): string {
   return `${JSON.stringify({
     _managed_by: CODEX_MODEL_CATALOG_OWNER,
-    models: MINIMAX_MODELS.map((model, priority) => {
+    models: catalogModels(options).map((model, priority) => {
       const contextWindow = model.id === 'MiniMax-M3.1-Flash'
         ? options.m31ContextWindow ?? 524288 : model.contextWindow;
       return {
@@ -711,7 +727,7 @@ function prepareCodex(options: AgentSetupOptions, paths: string[]): PreparedAgen
 function prepareGrok(options: AgentSetupOptions, path: string): PreparedAgentFile[] {
   const prepared = readPrepared(path);
   const endpoints = endpointsForRegion(options.region);
-  const sections = MINIMAX_MODELS.map(model => ({
+  const sections = catalogModels(options).map(model => ({
     name: `model.${grokModelProfile(model.id)}`,
     entries: {
       model: model.id,
@@ -761,7 +777,7 @@ function prepareOpenCode(options: AgentSetupOptions, path: string): PreparedAgen
     }
   }
   const configuredModels = minimax?.models as Record<string, unknown> | undefined;
-  for (const model of MINIMAX_MODELS) {
+  for (const model of catalogModels(options)) {
     const configuredModel = configuredModels?.[model.id];
     if (configuredModel !== undefined) {
       assertObject(
@@ -791,7 +807,7 @@ function prepareOpenCode(options: AgentSetupOptions, path: string): PreparedAgen
     }
   }
   const endpoints = endpointsForRegion(options.region);
-  const modelUpdates = MINIMAX_MODELS.flatMap((model) => {
+  const modelUpdates = catalogModels(options).flatMap((model) => {
     const input: Array<'text' | 'image'> = [...model.input];
     return [
       { path: ['provider', 'minimax', 'models', model.id, 'name'], value: model.id },
@@ -845,6 +861,9 @@ function prepareOpenCode(options: AgentSetupOptions, path: string): PreparedAgen
       { path: ['provider', 'minimax', 'options', 'setCacheKey'], value: undefined },
       ...modelUpdates,
       ...alwaysThinkingUpdates,
+      ...(isTokenPlanApiKey(options.apiKey) ? [] : [
+        { path: ['provider', 'minimax', 'models', 'DeepSeek-Flash'], value: undefined },
+      ]),
       { path: ['model'], value: `minimax/${options.model}` },
     ]),
   }];
@@ -863,7 +882,7 @@ function prepareHermes(options: AgentSetupOptions, paths: string[]): PreparedAge
       agent: 'hermes',
       path: yamlPath,
       ...yaml,
-      after: updateHermesYaml(yaml.before, provider, options.model, endpoints.anthropic),
+      after: updateHermesYaml(yaml.before, provider, options.model, endpoints.anthropic, options.apiKey),
     },
     {
       agent: 'hermes',
@@ -910,11 +929,11 @@ function preparePi(options: AgentSetupOptions, paths: string[]): PreparedAgentFi
     { path: ['providers', providerId, 'apiKey'], value: options.apiKey },
     { path: ['providers', providerId, 'api'], value: 'anthropic-messages' },
   ];
-  const modelDefinitions = MINIMAX_MODELS.map(model => ({
+  const modelDefinitions = catalogModels(options).map(model => ({
     id: model.id,
     name: model.id,
     reasoning: true,
-    ...(model.id === 'MiniMax-M3'
+    ...(model.id === 'MiniMax-M3' || model.id === 'DeepSeek-Flash'
       ? { compat: { forceAdaptiveThinking: true, supportsTemperature: false } }
       : {
         // Always thinks (no off level); effort low..max via output_config.effort; no temperature.
@@ -1023,7 +1042,7 @@ function prepareOhMyPi(options: AgentSetupOptions, paths: string[]): PreparedAge
       }
       if (models === undefined) document.setIn([...prefix, 'models'], document.createNode([]));
       let appendIndex = entries.length;
-      for (const model of MINIMAX_MODELS) {
+      for (const model of catalogModels(options)) {
         const found = entries.findIndex(entry => (entry as Record<string, unknown>).id === model.id);
         const modelPath = [...prefix, 'models', found >= 0 ? found : appendIndex++];
         const definition = {
@@ -1035,12 +1054,20 @@ function prepareOhMyPi(options: AgentSetupOptions, paths: string[]): PreparedAge
           input: [...model.input],
           contextWindow: model.contextWindow,
           maxTokens: model.maxTokens,
-          ...(model.id !== 'MiniMax-M3' ? {
+          ...(model.id !== 'MiniMax-M3' && model.id !== 'DeepSeek-Flash' ? {
             thinking: {
               mode: 'anthropic-adaptive',
               efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
               defaultLevel: 'max',
               requiresEffort: true,
+              effortMap: { low: 'low', medium: 'medium', high: 'high' },
+            },
+          } : model.id === 'DeepSeek-Flash' ? {
+            thinking: {
+              mode: 'anthropic-adaptive',
+              efforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+              defaultLevel: 'max',
+              requiresEffort: false,
               effortMap: { low: 'low', medium: 'medium', high: 'high' },
             },
           } : {}),
@@ -1096,7 +1123,7 @@ function prepareZed(options: AgentSetupOptions, path: string): PreparedAgentFile
   // Thinking is always on for MiniMax models; Zed treats "none" as thinking disabled.
   const effortFor = (modelId: MiniMaxModelId) => modelId !== 'MiniMax-M3' ? 'max' : 'high';
   const prefix = ['language_models', 'openai_compatible', 'minimax'];
-  const definitions = MINIMAX_MODELS.map(model => ({
+  const definitions = catalogModels(options).map(model => ({
     name: model.id,
     display_name: model.id,
     max_tokens: model.id === 'MiniMax-M3.1-Flash'
@@ -1213,15 +1240,23 @@ function ensureDshPatchEntry(document: Document, id: string, label: string): num
   return document.contents.items.length - 1;
 }
 
-function dshModels() {
-  return ['MiniMax-M4', 'MiniMax-M3.1-Flash'].map(id => ({
-    id,
-    name: id,
-    contextWindow: 1_000_000,
-    maxTokens: 131072,
-    input: ['text', 'image'],
-    reasoningEfforts: { ...DSH_REASONING_EFFORTS },
-  }));
+function dshModels(options: AgentSetupOptions) {
+  const ids = isTokenPlanApiKey(options.apiKey)
+    ? (['MiniMax-M4', 'MiniMax-M3.1-Flash', 'DeepSeek-Flash'] as const)
+    : (['MiniMax-M4', 'MiniMax-M3.1-Flash'] as const);
+  return ids.map(id => {
+    const model = minimaxModel(id);
+    return {
+      id,
+      name: id,
+      contextWindow: model.contextWindow === 524288 ? 1_000_000 : model.contextWindow,
+      maxTokens: model.maxTokens,
+      input: [...model.input],
+      reasoningEfforts: id === 'DeepSeek-Flash'
+        ? { none: 'none', ...DSH_REASONING_EFFORTS }
+        : { ...DSH_REASONING_EFFORTS },
+    };
+  });
 }
 
 function upsertDshModels(document: Document, path: Array<string | number>, models: ReturnType<typeof dshModels>, label: string): void {
@@ -1264,7 +1299,7 @@ function updateDshPatch(before: string | null, options: AgentSetupOptions, path:
   document.setIn([...providerPath, 'apiKeyEnv'], apiKeyEnv);
   document.setIn([...providerPath, 'api'], 'openai-completions');
   document.setIn([...providerPath, 'baseURL'], endpointsForRegion(options.region).openai);
-  upsertDshModels(document, [...providerPath, 'models'], dshModels(), label);
+  upsertDshModels(document, [...providerPath, 'models'], dshModels(options), label);
 
   const defaultIndex = ensureDshPatchEntry(document, 'agent-default-model', label);
   document.setIn([defaultIndex, 'config', 'provider'], providerId);

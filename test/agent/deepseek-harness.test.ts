@@ -53,12 +53,19 @@ describe('DeepSeek Harness configuration', () => {
       baseURL: 'https://api.minimax.cn/v1',
     });
     expect(patch[0].config.providers['minimax-cn'].models.map((model: { id: string }) => model.id))
-      .toEqual(['MiniMax-M4', 'MiniMax-M3.1-Flash']);
+      .toEqual(['MiniMax-M4', 'MiniMax-M3.1-Flash', 'DeepSeek-Flash']);
     expect(patch[0].config.providers['minimax-cn'].models[0]).toMatchObject({
       contextWindow: 1_000_000,
       maxTokens: 131072,
       input: ['text', 'image'],
       reasoningEfforts: { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' },
+    });
+    expect(patch[0].config.providers['minimax-cn'].models[2]).toMatchObject({
+      id: 'DeepSeek-Flash',
+      maxTokens: 393216,
+      reasoningEfforts: {
+        none: 'none', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max',
+      },
     });
     expect(patch[1]).toEqual({
       id: 'agent-default-model',
