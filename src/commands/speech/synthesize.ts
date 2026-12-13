@@ -127,7 +127,9 @@ export default defineCommand({
     if (flags.subtitles && response.data.subtitle_file) {
       try {
         // Download the subtitle JSON file from the URL
-        const subtitleRes = await fetch(response.data.subtitle_file);
+        const subtitleRes = await fetch(response.data.subtitle_file, {
+          signal: AbortSignal.timeout(config.timeout * 1000),
+        });
         if (!subtitleRes.ok) {
           throw new CLIError(`Failed to download subtitle file: ${subtitleRes.status}`, ExitCode.GENERAL);
         }
