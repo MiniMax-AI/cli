@@ -1,4 +1,4 @@
-import { findOptionError, scanCommandPath, parseFlags } from './args';
+import { findInfoFlags, findOptionError, scanCommandPath, parseFlags } from './args';
 import { registry } from './registry';
 import { GLOBAL_OPTIONS } from './command';
 import { CLIError } from './errors/base';
@@ -38,11 +38,6 @@ const NO_AUTH_SETUP = [
 async function main() {
   const argv = process.argv.slice(2);
 
-  if (argv.includes('--version') || argv.includes('-v')) {
-    console.log(`mmx ${CLI_VERSION}`);
-    process.exit(0);
-  }
-
   let commandPath = scanCommandPath(argv, GLOBAL_OPTIONS);
   if (commandPath[0] === 'agent') {
     const { command: agentSetupCommand } = registry.resolve(['agent', 'setup']);
@@ -51,6 +46,21 @@ async function main() {
       ...(agentSetupCommand.options ?? []),
     ]);
     if (commandPath.length === 1) commandPath.push('setup');
+  }
+
+  const infoOptions = [...GLOBAL_OPTIONS];
+  if (commandPath.length > 0) {
+    try {
+      infoOptions.push(...(registry.resolve(commandPath).command.options ?? []));
+    } catch {
+      // Help/version still work for unknown command paths. Normal resolution
+      // below reports the error when no information switch was requested.
+    }
+  }
+  const infoFlags = findInfoFlags(argv, infoOptions);
+  if (infoFlags.version) {
+    console.log(`mmx ${CLI_VERSION}`);
+    process.exit(0);
   }
 
   // Proxy: env vars take precedence over config file
@@ -63,7 +73,7 @@ async function main() {
     setGlobalDispatcher(new ProxyAgent(proxyUrl));
   }
 
-  if (argv.includes('--help') || argv.includes('-h')) {
+  if (infoFlags.help) {
     const ri = argv.indexOf('--region');
     const region = ((ri >= 0 && argv[ri + 1]) || process.env.MINIMAX_REGION || rawConfig.region || 'global') as Region;
     registry.printHelp(commandPath, process.stderr, region);

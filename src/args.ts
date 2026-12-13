@@ -45,6 +45,22 @@ function buildSchema(options: OptionDef[]): FlagSchema {
   return { booleans, numbers, arrays, keys };
 }
 
+/** Find standalone information switches without interpreting option values as flags. */
+export function findInfoFlags(argv: string[], options: OptionDef[]): { help: boolean; version: boolean } {
+  const schema = buildSchema(options);
+  const info = { help: false, version: false };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === '--') break;
+    if (arg === '--help' || arg === '-h') info.help = true;
+    if (arg === '--version' || arg === '-v') info.version = true;
+    if (!arg.startsWith('--') || arg.includes('=')) continue;
+    const key = kebabToCamel(arg.slice(2));
+    if (schema.keys.has(key) && !schema.booleans.has(key)) i++;
+  }
+  return info;
+}
+
 /** Validate option names and values without changing parsing for existing commands. */
 export function findOptionError(argv: string[], options: OptionDef[]): string | undefined {
   const schema = buildSchema(options);
