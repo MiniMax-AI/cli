@@ -1,5 +1,7 @@
-import { createWriteStream, renameSync, unlinkSync } from 'fs';
+import { createWriteStream, realpathSync, renameSync, statSync, unlinkSync } from 'fs';
 import type { WriteStream } from 'fs';
+import { randomUUID } from 'node:crypto';
+import { dirname, join } from 'node:path';
 import { createProgressBar } from '../output/progress';
 import { CLIError } from '../errors/base';
 import { ExitCode } from '../errors/codes';
@@ -240,6 +242,26 @@ async function settleCleanup(operation: Promise<unknown>): Promise<void> {
   if (timer) clearTimeout(timer);
 }
 
+function resolveDownloadDirectory(directory: string): string {
+  if (process.platform === 'win32') return realpathSync.native(directory);
+  // Bun normalizes a complete symlink/.. path before both realpath and
+  // createWriteStream. Resolve each prefix before applying its parent step.
+  let prefix = directory.match(/^\/+/)?.[0] ?? '';
+  for (const component of directory.split('/')) {
+    if (!component || component === '.') continue;
+    if (component === '..') {
+      const physical = realpathSync.native(prefix || '.');
+      if (!statSync(physical).isDirectory()) {
+        throw Object.assign(new Error(`Not a directory: ${prefix}`), { code: 'ENOTDIR' });
+      }
+      prefix = dirname(physical);
+    } else {
+      prefix += `${prefix && !prefix.endsWith('/') ? '/' : ''}${component}`;
+    }
+  }
+  return realpathSync.native(prefix || '.');
+}
+
 async function attemptDownload(
   downloadUrl: string,
   destPath: string,
@@ -295,7 +317,8 @@ async function attemptDownload(
     const expectedLength = response.headers.get('content-encoding')
       ? undefined
       : declaredLength;
-    tmpPath = `${destPath}.tmp-${process.pid}-${Date.now()}-${attempt}-${Math.random().toString(36).slice(2)}`;
+    const directory = resolveDownloadDirectory(dirname(destPath));
+    tmpPath = join(directory, `.mmx-download-${process.pid}-${attempt}-${randomUUID()}`);
     writer = createWriteStream(tmpPath);
     progress = expectedLength && !opts.quiet
       ? createProgressBar(expectedLength, 'Downloading')
