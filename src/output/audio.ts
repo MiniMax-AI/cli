@@ -15,12 +15,18 @@ interface AudioResponse {
   extra_info?: AudioExtraInfo;
 }
 
+export interface SaveAudioOutputOptions {
+  deferOutput?: boolean;
+}
+
 export function saveAudioOutput(
   response: AudioResponse,
   outPath: string | undefined,
   format: OutputFormat,
   quiet: boolean,
-): void {
+  options: SaveAudioOutputOptions = {},
+): Record<string, unknown> {
+  const deferOutput = options.deferOutput === true;
   if (outPath) {
     const audioHex = response.data.audio;
     if (!audioHex) {
@@ -55,26 +61,34 @@ export function saveAudioOutput(
       }
       throw err;
     }
-    if (quiet) {
-      console.log(outPath);
-    } else {
-      console.log(formatOutput({
-        saved: outPath,
-        duration_ms: response.extra_info?.audio_length,
-        size_bytes: response.extra_info?.audio_size,
-        sample_rate: response.extra_info?.audio_sample_rate,
-      }, format));
+    const output = {
+      saved: outPath,
+      duration_ms: response.extra_info?.audio_length,
+      size_bytes: response.extra_info?.audio_size,
+      sample_rate: response.extra_info?.audio_sample_rate,
+    };
+    if (!deferOutput) {
+      if (quiet) {
+        console.log(outPath);
+      } else {
+        console.log(formatOutput(output, format));
+      }
     }
-  } else {
-    const audioUrl = response.data.audio_url ?? response.data.audio;
+    return output;
+  }
+
+  const audioUrl = response.data.audio_url ?? response.data.audio;
+  const output = {
+    url: audioUrl,
+    duration_ms: response.extra_info?.audio_length,
+    size_bytes: response.extra_info?.audio_size,
+  };
+  if (!deferOutput) {
     if (quiet) {
       console.log(audioUrl);
     } else {
-      console.log(formatOutput({
-        url: audioUrl,
-        duration_ms: response.extra_info?.audio_length,
-        size_bytes: response.extra_info?.audio_size,
-      }, format));
+      console.log(formatOutput(output, format));
     }
   }
+  return output;
 }
