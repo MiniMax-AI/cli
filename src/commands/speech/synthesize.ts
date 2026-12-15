@@ -121,7 +121,11 @@ export default defineCommand({
     });
 
     if (!config.quiet) process.stderr.write(`[Model: ${model}]\n`);
-    saveAudioOutput(response, outPath, format, config.quiet);
+    const deferOutputForSubtitles = format === 'json' && !config.quiet && Boolean(flags.subtitles);
+    const audioOutput = saveAudioOutput(response, outPath, format, config.quiet, {
+      deferOutput: deferOutputForSubtitles,
+    });
+    let subtitlePath: string | undefined;
 
     // Download and save subtitle file when --subtitles is requested
     if (flags.subtitles && response.data.subtitle_file) {
@@ -136,7 +140,7 @@ export default defineCommand({
         
         if (subtitleArray?.length) {
           // Convert to SRT format (API returns time in milliseconds)
-          const subtitlePath = outPath.replace(/\.[^.]+$/, '') + '.srt';
+          const savedSubtitlePath = outPath.replace(/\.[^.]+$/, '') + '.srt';
           const srtContent = subtitleArray
             .map((s, i) => {
               // API already returns milliseconds, use directly
@@ -150,11 +154,14 @@ export default defineCommand({
               return `${i + 1}\n${fmt(s.time_begin)} --> ${fmt(s.time_end)}\n${s.text}`;
             })
             .join('\n\n');
-          writeFileSync(subtitlePath, srtContent, 'utf-8');
-          if (!config.quiet) {
-            console.log(formatOutput({ subtitles: subtitlePath }, format));
-          } else {
-            console.log(subtitlePath);
+          writeFileSync(savedSubtitlePath, srtContent, 'utf-8');
+          subtitlePath = savedSubtitlePath;
+          if (!deferOutputForSubtitles) {
+            if (!config.quiet) {
+              console.log(formatOutput({ subtitles: savedSubtitlePath }, format));
+            } else {
+              console.log(savedSubtitlePath);
+            }
           }
         }
       } catch (err) {
@@ -168,6 +175,13 @@ export default defineCommand({
       if (!config.quiet) {
         process.stderr.write(`Warning: subtitles requested but not returned by API\n`);
       }
+    }
+
+    if (deferOutputForSubtitles) {
+      console.log(formatOutput(
+        subtitlePath ? { ...audioOutput, subtitles: subtitlePath } : audioOutput,
+        format,
+      ));
     }
   },
 });
