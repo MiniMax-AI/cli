@@ -155,6 +155,35 @@ describe('detect-region: usage endpoint selection', () => {
       (REGIONS as Record<string, string>).cn = origCn;
     }
   });
+
+  it('reports an inconclusive general error when all regional endpoints return 503', async () => {
+    server = createMockServer({
+      routes: {
+        '/v1/token_plan/remains': () => new Response(null, { status: 503 }),
+      },
+    });
+
+    const { REGIONS } = await import('../../src/config/schema');
+    const origGlobal = REGIONS.global;
+    const origCn = REGIONS.cn;
+    (REGIONS as Record<string, string>).global = server.url;
+    (REGIONS as Record<string, string>).cn = server.url;
+
+    try {
+      const { detectRegion } = await import('../../src/config/detect-region');
+      try {
+        await detectRegion('outage-key');
+        throw new Error('Expected region detection to fail');
+      } catch (error) {
+        expect(error).toBeInstanceOf(CLIError);
+        expect((error as CLIError).message).toBe('Could not determine the API key region.');
+        expect((error as CLIError).exitCode).toBe(ExitCode.GENERAL);
+      }
+    } finally {
+      (REGIONS as Record<string, string>).global = origGlobal;
+      (REGIONS as Record<string, string>).cn = origCn;
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------

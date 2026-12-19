@@ -96,7 +96,10 @@ function withIdleTimeout(
   return timedResponse;
 }
 
-export async function request(config: Config, opts: RequestOpts): Promise<Response> {
+export async function request(
+  config: Config,
+  opts: RequestOpts & { rawError?: boolean },
+): Promise<Response> {
   const isFormData = typeof FormData !== 'undefined' && opts.body instanceof FormData;
 
   const headers: Record<string, string> = {
@@ -163,9 +166,14 @@ export async function request(config: Config, opts: RequestOpts): Promise<Respon
     process.stderr.write(`< ${res.status} ${res.statusText}\n`);
   }
 
-  if (!res.ok) {
+  if (!res.ok && !opts.rawError) {
     let body: ApiErrorBody = {};
-    try { body = ((await res.json()) ?? {}) as ApiErrorBody; } catch { /* non-JSON */ }
+    try {
+      const parsed: unknown = await res.json();
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        body = parsed as ApiErrorBody;
+      }
+    } catch { /* non-JSON */ }
     throw mapApiError(res.status, body, opts.url);
   }
 
@@ -173,7 +181,7 @@ export async function request(config: Config, opts: RequestOpts): Promise<Respon
 }
 
 export async function requestJson<T>(config: Config, opts: RequestOpts): Promise<T> {
-  const res = await request(config, opts);
+  const res = await request(config, { ...opts, rawError: false });
   let data: T & { base_resp?: { status_code?: number; status_msg?: string } };
   try {
     data = (await res.json()) as T & { base_resp?: { status_code?: number; status_msg?: string } };

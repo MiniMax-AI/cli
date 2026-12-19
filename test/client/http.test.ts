@@ -1,7 +1,10 @@
 import { describe, it, expect, afterEach, spyOn } from 'bun:test';
 import { request, requestJson } from '../../src/client/http';
+import { CLIError } from '../../src/errors/base';
+import { ExitCode } from '../../src/errors/codes';
 import { CLI_VERSION } from '../../src/version';
 import { createMockServer, jsonResponse, type MockServer } from '../helpers/mock-server';
+import { withStubbedFetch } from '../helpers/fetch-stub';
 import type { Config } from '../../src/config/schema';
 
 function makeConfig(baseUrl: string): Config {
@@ -92,6 +95,34 @@ describe('HTTP client', () => {
     await expect(
       requestJson(config, { url: `${server.url}/v1/test` }),
     ).rejects.toThrow('Rate limit');
+  });
+
+  for (const [label, body] of [
+    ['JSON null', null],
+    ['JSON string', 'Unauthorized'],
+    ['JSON array', ['Unauthorized']],
+  ] as const) {
+    it(`maps HTTP 401 with ${label} error body to AUTH CLIError`, async () => {
+      const config = makeConfig('https://example.com');
+      await withStubbedFetch(() => Response.json(body, { status: 401 }), async () => {
+        try {
+          await request(config, { url: 'https://example.com/v1/test' });
+          throw new Error('Expected request to throw');
+        } catch (error) {
+          expect(error).toBeInstanceOf(CLIError);
+          expect((error as CLIError).exitCode).toBe(ExitCode.AUTH);
+        }
+      });
+    });
+  }
+
+  it('returns non-ok responses untouched when rawError is enabled', async () => {
+    const config = makeConfig('https://example.com');
+    await withStubbedFetch(() => Response.json({ base_resp: { status_code: 2049 } }, { status: 400 }), async () => {
+      const res = await request(config, { url: 'https://example.com/v1/test', rawError: true });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ base_resp: { status_code: 2049 } });
+    });
   });
 
   it('aborts a streaming request when response headers stall', async () => {
