@@ -165,7 +165,7 @@ export async function request(config: Config, opts: RequestOpts): Promise<Respon
 
   if (!res.ok) {
     let body: ApiErrorBody = {};
-    try { body = (await res.json()) as ApiErrorBody; } catch { /* non-JSON */ }
+    try { body = ((await res.json()) ?? {}) as ApiErrorBody; } catch { /* non-JSON */ }
     throw mapApiError(res.status, body, opts.url);
   }
 

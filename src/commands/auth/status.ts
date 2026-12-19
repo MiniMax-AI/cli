@@ -2,13 +2,31 @@ import { defineCommand } from '../../command';
 import { resolveCredential } from '../../auth/resolver';
 import { loadCredentials } from '../../auth/credentials';
 import { formatOutput, detectOutputFormat } from '../../output/formatter';
-import { requestJson } from '../../client/http';
+import { request, requestJson } from '../../client/http';
+import { CLIError } from '../../errors/base';
+import { ExitCode } from '../../errors/codes';
 import { quotaEndpoint, usageEndpoint } from '../../client/endpoints';
 import { renderUsage } from '../../output/usage';
 import { maskToken } from '../../utils/token';
 import type { Config } from '../../config/schema';
 import type { GlobalFlags } from '../../types/flags';
-import type { AccountBalanceResponse, QuotaResponse } from '../../types/api';
+import type { AccountBalanceResponse, BaseResp, QuotaResponse } from '../../types/api';
+
+async function usageSnapshot(config: Config, url: string) {
+  try {
+    // Inspect the API code before requestJson would turn it into a generic CLIError.
+    const response = await request(config, { url });
+    const usage = await response.json() as (AccountBalanceResponse | QuotaResponse) & { base_resp?: BaseResp };
+    const code = usage.base_resp?.status_code;
+    if (code === 1004 || code === 2049) {
+      throw new CLIError('API key rejected.', ExitCode.AUTH);
+    }
+    if (!code) return { usage };
+  } catch (error) {
+    if (error instanceof CLIError && error.exitCode === ExitCode.AUTH) throw error;
+  }
+  return { usage_error: 'unavailable' };
+}
 
 export default defineCommand({
   name: 'auth status',
@@ -37,8 +55,7 @@ export default defineCommand({
         } else {
           result.key = maskToken(credential.token);
           const url = usageEndpoint(config.baseUrl, credential.token);
-          const usage = await requestJson<AccountBalanceResponse | QuotaResponse>(config, { url });
-          result.usage = usage;
+          Object.assign(result, await usageSnapshot(config, url));
         }
         console.log(formatOutput(result, format));
         return;
