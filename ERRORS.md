@@ -34,8 +34,11 @@ This document lists all error scenarios and the messages users will see.
 
 | Scenario | Error Message |
 |---|---|
-| No credentials | `authenticated: false` + `Not authenticated.` |
-| Quota request failed | `Failed to fetch quota: ${err.message}` |
+| No credentials (non-interactive CLI) | `No credentials found.` on stderr, exit 3 before the command runs. |
+| API key rejected (JSON, known region) | `authenticated: false` + `Not authenticated.` |
+| Usage lookup unavailable (JSON, known region) | `usage_error: "unavailable"` with method, source and masked key. Exit 0. No `usage`, authentication verdict or login hint. |
+| Auto region detection inconclusive (unknown region) | `Could not determine the API key region.` on stderr, exit 1 (or exit 6 if unreachable / exit 3 if all regions reject the key), empty stdout. |
+| Quota request failed (text) | `Quota fetch failed: ${err.message}` |
 
 ---
 
