@@ -98,8 +98,16 @@ class LineEditor {
     });
   }
 
-  feed(data: Buffer): void {
-    const raw = data.toString();
+  get isReading(): boolean {
+    return this.resolve !== null;
+  }
+
+  close(): void {
+    this.resolve?.('');
+    this.resolve = null;
+  }
+
+  feed(raw: string): void {
     let i = 0;
 
     while (i < raw.length) {
@@ -350,19 +358,16 @@ export default defineCommand({
     stdin.resume();
     stdin.setEncoding('utf8');
 
-    let waitingForResponse = false;
+    const interrupted = new Error('Interrupted');
+    let activeRequest: AbortController | undefined;
     let sigintCount = 0;
 
     // ---- Helper: send messages and stream response ----
-    async function sendMessages(): Promise<void> {
-      if (state.messages.length === 0) {
-        stdout.write(`${dim}No messages to send. Type something first.${reset}\n`);
-        return;
-      }
-
+    async function sendMessage(content: string): Promise<void> {
+      const userMessage: ChatMessage = { role: 'user', content };
       const body: ChatRequest = {
         model: state.model,
-        messages: state.messages,
+        messages: [...state.messages, userMessage],
         max_tokens: state.maxTokens,
         stream: true,
       };
@@ -370,15 +375,18 @@ export default defineCommand({
       if (state.temperature !== undefined) body.temperature = state.temperature;
       if (state.topP !== undefined) body.top_p = state.topP;
 
-      waitingForResponse = true;
+      const controller = new AbortController();
+      activeRequest = controller;
       const url = chatEndpoint(config.baseUrl);
+      let res: Response | undefined;
 
       try {
-        const res = await request(config, {
+        res = await request(config, {
           url,
           method: 'POST',
           body,
           stream: true,
+          streamController: controller,
           authStyle: 'x-api-key',
         });
 
@@ -394,6 +402,7 @@ export default defineCommand({
         let inThinking = false;
 
         for await (const event of parseSSE(res)) {
+          controller.signal.throwIfAborted();
           if (event.data === '[DONE]') break;
           try {
             const parsed = JSON.parse(event.data) as StreamEvent;
@@ -419,19 +428,23 @@ export default defineCommand({
           }
         }
 
+        controller.signal.throwIfAborted();
         if (inThinking) stdout.write(reset);
 
         if (textContent) {
-          state.messages.push({ role: 'assistant', content: textContent });
+          state.messages.push(userMessage, { role: 'assistant', content: textContent });
           stdout.write('\n');
         } else {
           stdout.write(`${dim}[empty response]${reset}\n`);
         }
       } catch (err) {
+        if (controller.signal.reason === interrupted) return;
         stdout.write(`${dim}[error] ${err instanceof Error ? err.message : String(err)}${reset}\n`);
       } finally {
-        waitingForResponse = false;
+        activeRequest = undefined;
         sigintCount = 0;
+        // [DONE] can arrive before EOF. Release the stream and its idle timer.
+        await res?.body?.cancel().catch(() => {});
       }
     }
 
@@ -534,22 +547,18 @@ export default defineCommand({
 
     // ---- SIGINT handler ----
     const onSigint = () => {
-      if (waitingForResponse) {
+      if (activeRequest) {
+        if (activeRequest.signal.aborted) return;
+        activeRequest.abort(interrupted);
         stdout.write(`\n${dim}[interrupted]${reset}\n`);
         sigintCount = 0;
-        waitingForResponse = false;
         return;
       }
       sigintCount++;
       if (sigintCount >= 2) {
         stdout.write(`\n${dim}Goodbye!${reset}\n`);
         running = false;
-        if (typeof stdin.setRawMode === 'function') {
-          stdin.setRawMode(false);
-        }
-        stdin.pause();
-        process.removeListener('SIGINT', onSigint);
-        process.exit(0);
+        editor.close();
       } else {
         stdout.write(`\n${dim}Press Ctrl+C again or type /exit to quit.${reset}\n`);
       }
@@ -560,15 +569,37 @@ export default defineCommand({
     const editor = new LineEditor(stdout, '> ', dim, reset);
     let running = true;
 
-    stdin.on('data', (data: Buffer) => {
-      editor.feed(data);
-    });
+    // A single read can contain Enter, Ctrl+C and input for the next prompt.
+    // Resume at each prompt or request boundary so these keys stay in order.
+    const pending: string[] = [];
+    const drainInput = () => {
+      while (running && pending.length && (editor.isReading || activeRequest)) {
+        if (activeRequest?.signal.aborted) return;
+        const part = pending.shift()!;
+        if (part === '\x03') {
+          onSigint();
+        } else if (editor.isReading) {
+          sigintCount = 0;
+          editor.feed(part);
+        }
+      }
+    };
+    const onData = (data: string) => {
+      for (const [index, text] of data.split('\x03').entries()) {
+        if (index > 0) pending.push('\x03');
+        if (text) pending.push(text);
+      }
+      drainInput();
+    };
+    stdin.on('data', onData);
 
     stdout.write(HIDE_CURSOR);
 
     try {
       while (running) {
-        const line = await editor.readLine();
+        const input = editor.readLine();
+        drainInput();
+        const line = await input;
 
         if (!running) break;
 
@@ -585,8 +616,9 @@ export default defineCommand({
         }
 
         // Normal message
-        state.messages.push({ role: 'user', content: trimmed });
-        await sendMessages();
+        const response = sendMessage(trimmed);
+        drainInput();
+        await response;
       }
     } finally {
       stdout.write(SHOW_CURSOR);
@@ -595,7 +627,7 @@ export default defineCommand({
       }
       stdin.pause();
       process.removeListener('SIGINT', onSigint);
-      stdin.removeAllListeners('data');
+      stdin.removeListener('data', onData);
       stdout.write('\n');
     }
   },
