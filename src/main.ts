@@ -14,10 +14,11 @@ import { CLI_VERSION } from './version';
 import { ProxyAgent, setGlobalDispatcher } from 'undici';
 
 // Handle Ctrl+C gracefully
-process.on('SIGINT', () => {
+function exitOnInterrupt() {
   process.stderr.write('\nInterrupted. Exiting.\n');
   process.exit(130);
-});
+}
+process.on('SIGINT', exitOnInterrupt);
 
 // Handle stdout EPIPE gracefully (e.g., piped to `mpv` that exits early)
 process.stdout.on('error', (e: NodeJS.ErrnoException) => {
@@ -140,7 +141,14 @@ async function main() {
     ? Promise.resolve()
     : checkForUpdate(CLI_VERSION).catch(() => {});
 
-  await command.execute(config, flags);
+  // The REPL handles interrupts per turn without exiting the session.
+  const isRepl = command.name === 'text repl';
+  if (isRepl) process.off('SIGINT', exitOnInterrupt);
+  try {
+    await command.execute(config, flags);
+  } finally {
+    if (isRepl) process.on('SIGINT', exitOnInterrupt);
+  }
 
   await updateCheckPromise;
   const newVersion = getPendingUpdateNotification();

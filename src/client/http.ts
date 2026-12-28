@@ -14,6 +14,8 @@ export interface RequestOpts {
   headers?: Record<string, string>;
   timeout?: number;
   stream?: boolean;
+  /** Single-use controller shared with the stream's header and idle timeouts. */
+  streamController?: AbortController;
   noAuth?: boolean;
   authStyle?: 'bearer' | 'x-api-key';
 }
@@ -132,7 +134,7 @@ export async function request(config: Config, opts: RequestOpts): Promise<Respon
 
   const timeoutMs = (opts.timeout ?? config.timeout) * 1000;
 
-  const streamAbortController = opts.stream ? new AbortController() : undefined;
+  const streamAbortController = opts.stream ? (opts.streamController ?? new AbortController()) : undefined;
   const headerTimeout = streamAbortController
     ? setTimeout(() => {
         streamAbortController.abort(timeoutError(`Request headers were not received within ${timeoutMs}ms.`));
